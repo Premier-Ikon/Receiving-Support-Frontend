@@ -25,11 +25,13 @@ function parseCount(value: string) {
 function LineRow({
   line,
   hasBoxes,
+  readOnly = false,
   onChange,
   onOpenBoxes,
 }: {
   line: ReceiptLine;
   hasBoxes: boolean;
+  readOnly?: boolean;
   onChange: (received: number | null) => void;
   onOpenBoxes: () => void;
 }) {
@@ -47,6 +49,7 @@ function LineRow({
           type="tel"
           inputMode="numeric"
           placeholder="—"
+          disabled={readOnly}
           value={line.received === null || line.received === undefined ? "" : String(line.received)}
           onChange={(event) => onChange(parseCount(event.target.value))}
         />
@@ -55,6 +58,7 @@ function LineRow({
           className={`boxes-btn${hasBoxes ? " is-on" : ""}`}
           aria-label={`Count ${line.label} in multiple boxes`}
           onClick={onOpenBoxes}
+          disabled={readOnly}
         >
           <BoxesIcon />
         </button>
@@ -130,21 +134,39 @@ function countedTotal(receipt: ReceiptDetail) {
   return receipt.lines.reduce((sum, line) => sum + Number(line.received || 0), 0);
 }
 
-function canSave(receipt: ReceiptDetail, initials: string) {
-  if (String(initials || "").replace(/[^A-Za-z]/g, "").length < 2) return false;
+function hasInitials(initials: string) {
+  return String(initials || "").replace(/[^A-Za-z]/g, "").length >= 2;
+}
+
+function hasAnyReceived(receipt: ReceiptDetail) {
+  return receipt.lines.some((line) => line.received !== null && line.received !== undefined);
+}
+
+function canSavePending(receipt: ReceiptDetail, initials: string) {
+  return hasInitials(initials) && hasAnyReceived(receipt);
+}
+
+function canConfirm(receipt: ReceiptDetail, initials: string) {
+  if (!hasInitials(initials)) return false;
   return receipt.lines
     .filter((line) => Number(line.expected || 0) > 0)
     .every((line) => line.received !== null && line.received !== undefined);
+}
+
+function waitingQty(receipt: ReceiptDetail) {
+  return Math.max(0, Number(receipt.totalExpected || 0) - countedTotal(receipt));
 }
 
 export function RefreshModal({
   note,
   seconds,
   onRefreshNow,
+  title = "Saved",
 }: {
   note: string;
   seconds: number;
   onRefreshNow: () => void;
+  title?: string;
 }) {
   return (
     <div className="refresh-modal" role="dialog" aria-modal="true" aria-labelledby="refresh-title">
@@ -152,8 +174,8 @@ export function RefreshModal({
         <div className="refresh-check" aria-hidden="true">
           ✓
         </div>
-        <h2 id="refresh-title">Received</h2>
-        <p>{note || "Scanned rec form saved."}</p>
+        <h2 id="refresh-title">{title}</h2>
+        <p>{note || "Saved."}</p>
         <div className="refresh-count" aria-live="polite">
           {seconds}
         </div>
@@ -187,6 +209,7 @@ export default function ReceiveView({
   extraNotes,
   busy,
   savedNote,
+  mode = "receive",
   onNew,
   onOpen,
   onInitials,
@@ -194,7 +217,8 @@ export default function ReceiveView({
   onToggleNote,
   onExtraNotes,
   onBoxCount,
-  onSave,
+  onSavePending,
+  onConfirm,
 }: {
   matches: MondayMatch[] | null;
   receipt: ReceiptDetail | null;
@@ -203,6 +227,7 @@ export default function ReceiveView({
   extraNotes: string;
   busy: boolean;
   savedNote: string;
+  mode?: "receive" | "pending" | "completed";
   onNew: () => void;
   onOpen: (item: MondayMatch) => void;
   onInitials: (value: string) => void;
@@ -210,7 +235,8 @@ export default function ReceiveView({
   onToggleNote: (id: string) => void;
   onExtraNotes: (value: string) => void;
   onBoxCount: (id: string, label: string, counts: Array<number | null>) => void;
-  onSave: () => void;
+  onSavePending: () => void;
+  onConfirm: () => void;
 }) {
   const [boxLineId, setBoxLineId] = useState<string | null>(null);
   const [boxDraft, setBoxDraft] = useState<Array<number | null>>([null, null]);
@@ -224,14 +250,17 @@ export default function ReceiveView({
 
   if (receipt) {
     const totalReceived = countedTotal(receipt);
-    const ready = canSave(receipt, initials);
+    const pendingReady = canSavePending(receipt, initials);
+    const confirmReady = canConfirm(receipt, initials);
+    const isCompleted = receipt.status === "completed" || mode === "completed";
     const boxLine = receipt.lines.find((line) => line.id === boxLineId) || null;
+    const waiting = waitingQty(receipt);
     return (
       <div className="app-shell">
         <header className="list-header">
           <div className="list-toolbar">
             <button type="button" onClick={onNew}>
-              New search
+              {mode === "receive" ? "New search" : "Back"}
             </button>
             <span />
           </div>
@@ -240,6 +269,20 @@ export default function ReceiveView({
             {receipt.client || "Client"} · {receipt.productType || "Item"} · PO {receipt.po || "—"}
           </p>
         </header>
+
+        {receipt.status === "pending" || mode === "pending" ? (
+          <div className={`status-banner${waiting > 0 ? " is-partial" : " is-ready"}`}>
+            {waiting > 0
+              ? `Pending receiving · ${totalReceived} in · ${waiting} still waiting on vendor`
+              : "Pending receiving · counts look complete · ready for manager confirm"}
+          </div>
+        ) : null}
+        {isCompleted ? (
+          <div className="status-banner is-done">
+            Confirmed{receipt.confirmedBy ? ` by ${receipt.confirmedBy}` : ""}
+            {receipt.scannedForm ? " · scanned form generated" : ""}
+          </div>
+        ) : null}
 
         <section className="meta-card">
           <div>
@@ -266,6 +309,7 @@ export default function ReceiveView({
             <LineRow
               key={line.id}
               line={line}
+              readOnly={isCompleted}
               hasBoxes={Boolean(savedBoxes[line.id]?.some((count) => count !== null))}
               onChange={(received) => onLineChange(line.id, received)}
               onOpenBoxes={() => {
@@ -288,6 +332,7 @@ export default function ReceiveView({
                   type="button"
                   className={`note-chip${on ? " is-on" : ""}`}
                   aria-pressed={on}
+                  disabled={isCompleted}
                   onClick={() => onToggleNote(option.id)}
                 >
                   {option.label}
@@ -303,6 +348,7 @@ export default function ReceiveView({
             value={extraNotes}
             onChange={(event) => onExtraNotes(event.target.value)}
             placeholder={"S:\nM:\nL:"}
+            disabled={isCompleted}
           />
         </section>
 
@@ -316,19 +362,45 @@ export default function ReceiveView({
             value={initials}
             onChange={(event) => onInitials(event.target.value.toUpperCase())}
             placeholder="DG"
+            disabled={isCompleted}
           />
           <p>
             Receiving {totalReceived} of {receipt.totalExpected}
+            {waiting > 0 ? ` · waiting ${waiting}` : ""}
             {initials ? ` · ${initials}` : ""}
           </p>
-          {!ready && !savedNote ? (
-            <p>Type received qty for each expected size, then save to generate the scanned rec form.</p>
+          {!isCompleted ? (
+            <p>
+              Save pending anytime goods arrive. Manager confirm generates the scanned receiving form and stamps Monday.
+            </p>
           ) : null}
-          <button className="primary-btn" type="button" disabled={busy || !ready || Boolean(savedNote)} onClick={onSave}>
-            {busy ? "Saving form..." : savedNote ? "Received" : "Mark received"}
-          </button>
+          {!isCompleted ? (
+            <div className="footer-actions">
+              <button
+                className="ghost-btn"
+                type="button"
+                disabled={busy || !pendingReady || Boolean(savedNote)}
+                onClick={onSavePending}
+              >
+                {busy ? "Saving..." : savedNote ? "Saved" : "Save pending"}
+              </button>
+              <button
+                className="primary-btn"
+                type="button"
+                disabled={busy || !confirmReady || Boolean(savedNote)}
+                onClick={onConfirm}
+              >
+                {busy ? "Confirming..." : "Confirm & generate"}
+              </button>
+            </div>
+          ) : null}
+          {!confirmReady && !isCompleted && !savedNote ? (
+            <p className="helper-copy">
+              To confirm, enter a received qty for every expected size (use 0 for shortage).
+            </p>
+          ) : null}
         </section>
-        {boxLine ? (
+        {boxLine && !isCompleted ? (
           <BoxesModal
             label={boxLine.label}
             counts={boxDraft}
@@ -388,13 +460,24 @@ export default function ReceiveView({
                 </p>
                 <div className="match-meta">
                   <span className="form-pill">{item.group || "Monday"}</span>
-                  {item.canGenerateForm ? (
+                  {item.receiptStatus === "pending" ? (
+                    <span className={`form-pill ${item.isPartial ? "needs" : "ready"}`}>
+                      {item.isPartial ? "Pending partial" : "Pending ready"}
+                    </span>
+                  ) : item.receiptStatus === "completed" ? (
+                    <span className="form-pill ready">Completed</span>
+                  ) : item.canGenerateForm ? (
                     <span className="form-pill needs">Generate form</span>
                   ) : item.hasReceivingForm ? (
                     <span className="form-pill ready">Ready to receive</span>
                   ) : (
                     <span className="form-pill">No form</span>
                   )}
+                  {item.receiptStatus === "pending" && item.totalReceived != null ? (
+                    <span className="form-pill">
+                      {item.totalReceived}/{item.totalExpected || item.qty || 0}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </button>
@@ -402,7 +485,7 @@ export default function ReceiveView({
         </section>
       ) : (
         <section className="list-card empty-state">
-          No tasks matched in Pending Purchasing or PENDING LABELS/FORMS. Try part of the task name or PO number.
+          No tasks matched in Pending Purchasing, PENDING LABELS/FORMS, or PENDING RECEIPT. Try part of the task name or PO number.
         </section>
       )}
     </div>

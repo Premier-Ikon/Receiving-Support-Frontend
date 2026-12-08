@@ -1,4 +1,6 @@
-export type AppTab = "receive" | "warehouse";
+export type AppTab = "receive" | "pending" | "completed" | "warehouse";
+
+export type ReceiptStatus = "pending" | "completed";
 
 export type WarehouseBinItem = {
   id: string;
@@ -76,6 +78,10 @@ export type MondayMatch = {
   dateReceived: string | null;
   hasReceivingForm: boolean;
   canGenerateForm?: boolean;
+  receiptStatus?: ReceiptStatus | null;
+  isPartial?: boolean;
+  totalReceived?: number | null;
+  totalExpected?: number | null;
 };
 
 export const NOTE_OPTIONS = [
@@ -167,5 +173,39 @@ export type ReceiptDetail = MondayMatch & {
   stamp?: string;
   scannedForm?: string;
   formNotes?: string;
+  selectedNotes?: string[];
   note?: string;
+  status?: ReceiptStatus | null;
+  isPartial?: boolean;
+  missingCount?: number;
+  shortCount?: number;
+  confirmedBy?: string;
+  confirmedAt?: string | null;
+  updatedAt?: string | null;
+  createdAt?: string | null;
+};
+
+export type StoredReceiptSummary = {
+  id: string;
+  itemId: string;
+  name: string;
+  client: string;
+  productType: string;
+  po: string;
+  invoice: string;
+  vendor: string;
+  eta: string;
+  qty: number;
+  totalExpected: number;
+  totalReceived: number;
+  status: ReceiptStatus;
+  isPartial: boolean;
+  missingCount?: number;
+  shortCount?: number;
+  initials?: string;
+  note?: string;
+  updatedAt?: string | null;
+  confirmedBy?: string;
+  confirmedAt?: string | null;
+  scannedForm?: string;
 };
